@@ -2,14 +2,18 @@ import { Types } from "mongoose";
 import * as habitService from "../../src/services/habitService";
 import { HabitModel } from "../../src/models/habits";
 import { HabitLogModel } from "../../src/models/habitLogs";
+import { HabitProgressModel } from "../../src/models/habitProgress";
 import {
   HabitNotFoundError,
   HabitAlreadyCompletedError,
   HabitNotCompletedError,
   HabitNotScheduledError,
+  HabitHasNoGoalError,
+  InvalidStepAmountError,
 } from "../../src/errors/habitErrors";
 import { PointsAlreadySpentError } from "../../src/errors/pointsErrors";
 import { incrementPoints, decrementPoints } from "../../src/services/pointsService";
+import { startOfDay } from "../../src/services/streakService";
 
 // incrementPoints og decrementPoints mockes, så testene ikke rører brugermodellen. pointsFor er uændret.
 jest.mock("../../src/services/pointsService", () => ({
@@ -42,6 +46,17 @@ jest.mock("../../src/models/habitLogs", () => ({
     findOneAndDelete: jest.fn(),
     findOneAndUpdate: jest.fn(),
     updateOne: jest.fn(),
+    exists: jest.fn(),
+  },
+}));
+
+jest.mock("../../src/models/habitProgress", () => ({
+  ...jest.requireActual("../../src/models/habitProgress"),
+  HabitProgressModel: {
+    find: jest.fn(),
+    findOneAndUpdate: jest.fn(),
+    updateOne: jest.fn(),
+    deleteMany: jest.fn(),
   },
 }));
 
@@ -51,7 +66,11 @@ const habitModel = HabitModel as unknown as Record<
   jest.Mock
 >;
 const habitLogModel = HabitLogModel as unknown as Record<
-  "deleteMany" | "deleteOne" | "create" | "find" | "findOneAndDelete" | "findOneAndUpdate" | "updateOne",
+  "deleteMany" | "deleteOne" | "create" | "find" | "findOneAndDelete" | "findOneAndUpdate" | "updateOne" | "exists",
+  jest.Mock
+>;
+const habitProgressModel = HabitProgressModel as unknown as Record<
+  "find" | "findOneAndUpdate" | "updateOne" | "deleteMany",
   jest.Mock
 >;
 
@@ -73,6 +92,12 @@ function mockLogFind(result: unknown) {
   habitLogModel.find.mockReturnValue({ select: jest.fn().mockReturnValue({ lean }) });
 }
 
+// HabitProgressModel.find(...).select(...).lean() bruges af getOverview til dagens fremgang
+function mockProgressFind(result: unknown) {
+  const lean = jest.fn().mockResolvedValue(result);
+  habitProgressModel.find.mockReturnValue({ select: jest.fn().mockReturnValue({ lean }) });
+}
+
 // Fast tidspunkt (fredag 16. okt. 2026 kl. 12) for alle tests. Servicen bruger new Date(),
 // så uden et fast ur kunne testene fejle tilfældigt, hvis de køres lige omkring midnat.
 const FIXED_NOW = new Date(2026, 9, 16, 12, 0);
@@ -81,6 +106,8 @@ const FIXED_NOW = new Date(2026, 9, 16, 12, 0);
 beforeEach(() => {
   jest.resetAllMocks();
   jest.useFakeTimers({ now: FIXED_NOW });
+  // Ingen fremgang som udgangspunkt. Tests, der har brug for fremgang, overstyrer den.
+  mockProgressFind([]);
 });
 
 // Slår det faste ur fra igen efter hver test
@@ -124,6 +151,23 @@ describe("getOverview", () => {
 
     expect(result[0]).toMatchObject({ _id: habitId, streak: 1, completedToday: true });
     expect(result[1]).toMatchObject({ _id: otherId, streak: 0, completedToday: false });
+  });
+
+  it("lægger dagens fremgang på hver vane og 0, hvis der ingen er", async () => {
+    const otherId = new Types.ObjectId().toString();
+    mockFind([{ _id: habitId, userId, ...input }, { _id: otherId, userId, ...input }]);
+    mockLogFind([]);
+    mockProgressFind([{ habitId, amount: 1.5 }]);
+
+    const result = await habitService.getOverview(userId);
+
+    // Kun dagens fremgang hentes, for alle vanerne i ét kald
+    expect(habitProgressModel.find).toHaveBeenCalledWith({
+      habitId: { $in: [habitId, otherId] },
+      day: startOfDay(FIXED_NOW),
+    });
+    expect(result[0]).toMatchObject({ _id: habitId, progress: 1.5 });
+    expect(result[1]).toMatchObject({ _id: otherId, progress: 0 });
   });
 });
 
@@ -176,6 +220,27 @@ describe("updateHabit", () => {
     expect(habitLogModel.updateOne).not.toHaveBeenCalled();
     expect(habitLogModel.deleteMany).not.toHaveBeenCalled();
   });
+
+  it("fjerner målet med $unset, når goal er null", async () => {
+    mockUpdate({ _id: habitId, userId, ...input });
+
+    await habitService.updateHabit(userId, habitId, { name: "Nyt navn", goal: null });
+
+    expect(habitModel.findOneAndUpdate).toHaveBeenCalledWith(
+      { _id: habitId, userId },
+      { $set: { name: "Nyt navn" }, $unset: { goal: 1 } },
+      { returnDocument: "after", runValidators: true },
+    );
+  });
+
+  it("bruger kun $unset, når målet er det eneste, der ændres", async () => {
+    mockUpdate({ _id: habitId, userId, ...input });
+
+    await habitService.updateHabit(userId, habitId, { goal: null });
+
+    // Et tomt $set ville give en fejl i MongoDB
+    expect(habitModel.findOneAndUpdate.mock.calls[0][1]).toEqual({ $unset: { goal: 1 } });
+  });
 });
 
 describe("deleteHabit", () => {
@@ -186,6 +251,14 @@ describe("deleteHabit", () => {
 
     expect(habitLogModel.deleteMany).toHaveBeenCalledWith({ habitId });
     expect(habitModel.deleteOne).toHaveBeenCalledWith({ _id: habitId });
+  });
+
+  it("sletter også vanens fremgang", async () => {
+    habitModel.findOne.mockResolvedValue({ _id: habitId, userId });
+
+    await habitService.deleteHabit(userId, habitId);
+
+    expect(habitProgressModel.deleteMany).toHaveBeenCalledWith({ habitId });
   });
 
   it("sletter logs før vanen", async () => {
@@ -214,6 +287,171 @@ describe("deleteHabit", () => {
 
     expect(habitLogModel.deleteMany).not.toHaveBeenCalled();
     expect(habitModel.deleteOne).not.toHaveBeenCalled();
+  });
+});
+
+describe("addProgress", () => {
+  const allDays = [0, 1, 2, 3, 4, 5, 6];
+  const water = {
+    _id: habitId,
+    userId,
+    name: "Drik vand",
+    weekdays: allDays,
+    difficulty: "let",
+    goal: { mode: "amount", target: 2, unit: "liter" },
+  };
+  const workout = { ...water, name: "Træn", goal: { mode: "steps", target: 4, unit: "øvelser" } };
+  const day = startOfDay(FIXED_NOW);
+
+  // findOneAndUpdate(...).lean() giver fremgangen, som den var før ændringen (null første gang i dag)
+  function mockPrevious(amount: number | null) {
+    const lean = jest.fn().mockResolvedValue(amount === null ? null : { amount });
+    habitProgressModel.findOneAndUpdate.mockReturnValue({ lean });
+  }
+
+  // Er vanen allerede gennemført i dag? (en log, der ikke er et skjold)
+  function mockCompleted(completed: boolean) {
+    habitLogModel.exists.mockResolvedValue(completed ? { _id: new Types.ObjectId() } : null);
+  }
+
+  it("lægger mængden til dagens fremgang uden at gennemføre, når målet ikke er nået", async () => {
+    habitModel.findOne.mockResolvedValue(water);
+    mockPrevious(1);
+    mockCompleted(false);
+    mockLogFind([]);
+
+    const result = await habitService.addProgress(userId, habitId, 0.5);
+
+    expect(habitProgressModel.findOneAndUpdate).toHaveBeenCalledWith({ habitId, day }, expect.any(Array), {
+      upsert: true,
+      returnDocument: "before",
+      updatePipeline: true,
+    });
+    expect(result).toEqual({ progress: 1.5, completedToday: false, streak: 0, totalPoints: null });
+    expect(habitLogModel.create).not.toHaveBeenCalled();
+  });
+
+  it("starter fra 0 første gang i dag", async () => {
+    habitModel.findOne.mockResolvedValue(water);
+    mockPrevious(null);
+    mockCompleted(false);
+    mockLogFind([]);
+
+    const result = await habitService.addProgress(userId, habitId, 0.5);
+
+    expect(result.progress).toBe(0.5);
+  });
+
+  it("gennemfører vanen og giver point, når målet nås", async () => {
+    habitModel.findOne.mockResolvedValue(water);
+    mockPrevious(1.5);
+    mockCompleted(false);
+    habitLogModel.create.mockResolvedValue({ _id: new Types.ObjectId() });
+    incrementPointsMock.mockResolvedValue(60);
+    mockLogFind([{ completedAt: day }]);
+
+    const result = await habitService.addProgress(userId, habitId, 0.5);
+
+    expect(habitLogModel.create).toHaveBeenCalledWith({ habitId, completedAt: day, pointsAwarded: 10 });
+    expect(incrementPointsMock).toHaveBeenCalledWith(userId, 10);
+    expect(result).toEqual({ progress: 2, completedToday: true, streak: 1, totalPoints: 60 });
+  });
+
+  it("gennemfører en trin-vane på det sidste trin", async () => {
+    habitModel.findOne.mockResolvedValue(workout);
+    mockPrevious(3);
+    mockCompleted(false);
+    habitLogModel.create.mockResolvedValue({ _id: new Types.ObjectId() });
+    incrementPointsMock.mockResolvedValue(60);
+    mockLogFind([{ completedAt: day }]);
+
+    const result = await habitService.addProgress(userId, habitId, 1);
+
+    expect(result).toMatchObject({ progress: 4, completedToday: true });
+  });
+
+  it("gennemfører ikke igen, hvis vanen allerede er gennemført", async () => {
+    habitModel.findOne.mockResolvedValue(water);
+    mockPrevious(2);
+    mockCompleted(true);
+    mockLogFind([{ completedAt: day }]);
+
+    const result = await habitService.addProgress(userId, habitId, 0.5);
+
+    expect(habitLogModel.create).not.toHaveBeenCalled();
+    expect(result).toEqual({ progress: 2.5, completedToday: true, streak: 1, totalPoints: null });
+  });
+
+  it("fortryder gennemførslen og trækker pointene fra, når man trækker fra og kommer under målet", async () => {
+    habitModel.findOne.mockResolvedValue(water);
+    mockPrevious(2);
+    mockCompleted(true);
+    habitLogModel.findOneAndDelete.mockResolvedValue({ completedAt: day, pointsAwarded: 10 });
+    decrementPointsMock.mockResolvedValue(50);
+    mockLogFind([]);
+
+    const result = await habitService.addProgress(userId, habitId, -0.5);
+
+    expect(decrementPointsMock).toHaveBeenCalledWith(userId, 10);
+    expect(result).toEqual({ progress: 1.5, completedToday: false, streak: 0, totalPoints: 50 });
+  });
+
+  it("fortryder ikke en vane, der er gennemført, når man lægger til under målet", async () => {
+    habitModel.findOne.mockResolvedValue(water);
+    mockPrevious(0);
+    mockCompleted(true);
+    mockLogFind([{ completedAt: day }]);
+
+    const result = await habitService.addProgress(userId, habitId, 0.5);
+
+    expect(habitLogModel.findOneAndDelete).not.toHaveBeenCalled();
+    expect(result.completedToday).toBe(true);
+  });
+
+  it("sætter fremgangen tilbage og sender fejlen videre, hvis pointene er brugt", async () => {
+    habitModel.findOne.mockResolvedValue(water);
+    mockPrevious(2);
+    mockCompleted(true);
+    habitLogModel.findOneAndDelete.mockResolvedValue({ completedAt: day, pointsAwarded: 10 });
+    decrementPointsMock.mockRejectedValue(new PointsAlreadySpentError());
+
+    await expect(habitService.addProgress(userId, habitId, -1)).rejects.toThrow(PointsAlreadySpentError);
+
+    expect(habitProgressModel.updateOne).toHaveBeenCalledWith({ habitId, day }, { $set: { amount: 2 } });
+  });
+
+  it("kaster HabitNotFoundError, hvis vanen ikke findes eller tilhører en anden", async () => {
+    habitModel.findOne.mockResolvedValue(null);
+
+    await expect(habitService.addProgress(userId, habitId, 1)).rejects.toThrow(HabitNotFoundError);
+
+    expect(habitModel.findOne).toHaveBeenCalledWith({ _id: habitId, userId });
+    expect(habitProgressModel.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it("kaster HabitHasNoGoalError, hvis vanen ikke har et mål", async () => {
+    habitModel.findOne.mockResolvedValue({ ...water, goal: undefined });
+
+    await expect(habitService.addProgress(userId, habitId, 1)).rejects.toThrow(HabitHasNoGoalError);
+
+    expect(habitProgressModel.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it("kaster InvalidStepAmountError ved et halvt trin", async () => {
+    habitModel.findOne.mockResolvedValue(workout);
+
+    await expect(habitService.addProgress(userId, habitId, 0.5)).rejects.toThrow(InvalidStepAmountError);
+
+    expect(habitProgressModel.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it("kaster HabitNotScheduledError, hvis vanen ikke er planlagt i dag", async () => {
+    const notToday = allDays.filter((d) => d !== FIXED_NOW.getDay());
+    habitModel.findOne.mockResolvedValue({ ...water, weekdays: notToday });
+
+    await expect(habitService.addProgress(userId, habitId, 0.5)).rejects.toThrow(HabitNotScheduledError);
+
+    expect(habitProgressModel.findOneAndUpdate).not.toHaveBeenCalled();
   });
 });
 

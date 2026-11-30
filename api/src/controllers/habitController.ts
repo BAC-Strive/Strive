@@ -1,7 +1,7 @@
 import { Router } from "express";
 import * as habitService from "../services/habitService";
 import * as rewardService from "../services/rewardService";
-import { createHabitSchema, updateHabitSchema } from "../validation/habit";
+import { createHabitSchema, progressSchema, updateHabitSchema } from "../validation/habit";
 import { parseOrThrow } from "../validation/auth";
 import { requireAuth } from "../middleware/requireAuth";
 
@@ -54,6 +54,16 @@ habitRouter.post("/:id/complete", async (req, res) => {
 habitRouter.delete("/:id/complete", async (req, res) => {
   // Kaster HabitNotFoundError (404) eller HabitNotCompletedError (409). Ugyldigt id giver 400 (CastError).
   const result = await habitService.undoCompleteHabit(req.userId!, req.params.id);
+  res.status(200).json(result);
+});
+
+// POST /habits/:id/progress: registrerer fremgang på en vane med et mål (fx +0,5 liter eller +1 trin).
+// Når målet nås, gennemføres vanen automatisk. Et negativt tal trækker fra (ved fejltryk).
+habitRouter.post("/:id/progress", async (req, res) => {
+  // Kaster ValidationError (400), HabitNotFoundError (404), HabitHasNoGoalError (400), InvalidStepAmountError (400),
+  // HabitNotScheduledError (400) eller PointsAlreadySpentError (409), hvis man trækker fra, og pointene er brugt.
+  const { amount } = parseOrThrow(progressSchema, req.body);
+  const result = await habitService.addProgress(req.userId!, req.params.id, amount);
   res.status(200).json(result);
 });
 

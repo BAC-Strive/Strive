@@ -1,10 +1,13 @@
 import { HabitModel } from "../models/habits";
 import { HabitLogModel } from "../models/habitLogs";
+import { HabitProgressModel } from "../models/habitProgress";
 import {
   HabitNotFoundError,
   HabitAlreadyCompletedError,
   HabitNotCompletedError,
   HabitNotScheduledError,
+  HabitHasNoGoalError,
+  InvalidStepAmountError,
 } from "../errors/habitErrors";
 import type { CreateHabitInput, UpdateHabitInput } from "../validation/habit";
 import { pointsFor, incrementPoints, decrementPoints } from "./pointsService";
@@ -24,14 +27,34 @@ export type UndoResult = {
   totalPoints: number; // brugerens samlede point efter fortrydelsen
 };
 
+export type ProgressResult = {
+  progress: number; // dagens fremgang efter ændringen
+  completedToday: boolean;
+  streak: number;
+  totalPoints: number | null; // brugerens nye total, hvis vanen blev gennemført eller fortrudt, ellers null
+};
+
+// Runder til 2 decimaler, så fx 0,1 + 0,2 bliver 0,3 og ikke 0,30000000000000004
+function roundAmount(amount: number): number {
+  return Math.round(amount * 100) / 100;
+}
+
 // Henter brugerens vaner, nyeste først, med streak, dagens status og om et skjold kan købes (bruges af HabitCard)
 export async function getOverview(userId: string) {
   const habits = await HabitModel.find({ userId }).sort({ createdAt: -1 }).lean();
+  const habitIds = habits.map((h) => h._id);
+  const today = new Date();
 
   // Henter alle vanernes logs i ét kald i stedet for ét kald pr. vane
-  const logs = await HabitLogModel.find({ habitId: { $in: habits.map((h) => h._id) } })
+  const logs = await HabitLogModel.find({ habitId: { $in: habitIds } })
     .select("habitId completedAt isProtected")
     .lean();
+
+  // Dagens fremgang på vaner med et mål, også i ét kald
+  const progressToday = await HabitProgressModel.find({ habitId: { $in: habitIds }, day: startOfDay(today) })
+    .select("habitId amount")
+    .lean();
+  const progressByHabit = new Map(progressToday.map((p) => [String(p.habitId), p.amount]));
 
   // Samler logs pr. vane i ét gennemløb. String(), fordi ObjectId'er ikke kan sammenlignes med ===.
   const logsByHabit = new Map<string, typeof logs>();
@@ -42,7 +65,6 @@ export async function getOverview(userId: string) {
     else logsByHabit.set(key, [log]);
   }
 
-  const today = new Date();
   return habits.map((habit) => {
     const { completedDates, protectedDates } = splitLogDates(logsByHabit.get(String(habit._id)) ?? []);
     const protection = protectionStatus({
@@ -59,6 +81,7 @@ export async function getOverview(userId: string) {
       completedToday: isCompletedToday(completedDates, today),
       protectedToday: includesDay(protectedDates, today),
       scheduledToday: habit.weekdays.includes(today.getDay()),
+      progress: progressByHabit.get(String(habit._id)) ?? 0, // 0 for vaner uden mål
       protection: {
         available: protection.available,
         cost: protection.cost,
@@ -76,20 +99,28 @@ export async function createHabit(userId: string, input: CreateHabitInput) {
 
 // Redigerer en vane (US7). Input er allerede valideret af updateHabitSchema, så kun de
 // felter, der er sendt med, ændres. Gamle gennemførsler beholder de point, de gav.
+// Dagens fremgang bliver stående, hvis målet ændres, og tæller mod det nye mål ved næste registrering.
 export async function updateHabit(userId: string, habitId: string, input: UpdateHabitInput) {
+  // goal: null betyder "fjern målet". $set kan ikke fjerne et felt, så det gøres med $unset.
+  const { goal, ...rest } = input;
+  const changes = goal === null ? rest : input;
+  const update = {
+    ...(Object.keys(changes).length > 0 ? { $set: changes } : {}),
+    ...(goal === null ? { $unset: { goal: 1 } } : {}),
+  };
+
   // userId i filteret sikrer, at man kun kan ændre sine egne vaner
-  const habit = await HabitModel.findOneAndUpdate(
-    { _id: habitId, userId },
-    { $set: input },
-    { returnDocument: "after", runValidators: true },
-  ).lean();
+  const habit = await HabitModel.findOneAndUpdate({ _id: habitId, userId }, update, {
+    returnDocument: "after",
+    runValidators: true,
+  }).lean();
   if (!habit) {
     throw new HabitNotFoundError();
   }
   return habit;
 }
 
-// Sletter en vane og alle dens gennemførsler (US9)
+// Sletter en vane og alle dens gennemførsler og fremgang (US9)
 export async function deleteHabit(userId: string, habitId: string): Promise<void> {
   const habit = await HabitModel.findOne({ _id: habitId, userId });
   if (!habit) {
@@ -97,7 +128,73 @@ export async function deleteHabit(userId: string, habitId: string): Promise<void
   }
 
   await HabitLogModel.deleteMany({ habitId });
+  await HabitProgressModel.deleteMany({ habitId });
   await HabitModel.deleteOne({ _id: habitId });
+}
+
+// Registrerer fremgang på en vane med et mål (fx +0,5 liter eller +1 trin). Et negativt tal trækker fra.
+// Når fremgangen når målet, gennemføres vanen med completeHabit, så point, streak og skjolde virker som
+// ved et almindeligt "gjort". Trækker man fra, så man kommer under målet, fortrydes gennemførslen.
+export async function addProgress(userId: string, habitId: string, amount: number): Promise<ProgressResult> {
+  const habit = await HabitModel.findOne({ _id: habitId, userId });
+  if (!habit) {
+    throw new HabitNotFoundError();
+  }
+  if (!habit.goal) {
+    throw new HabitHasNoGoalError();
+  }
+  if (habit.goal.mode === "steps" && !Number.isInteger(amount)) {
+    throw new InvalidStepAmountError();
+  }
+
+  const today = new Date();
+  if (!habit.weekdays.includes(today.getDay())) {
+    throw new HabitNotScheduledError();
+  }
+
+  // Lægger mængden til atomisk, så to hurtige tryk ikke overskriver hinanden. Pipelinen holder
+  // fremgangen på mindst 0, og upsert opretter dagens fremgang første gang. "before" giver os den gamle værdi.
+  const filter = { habitId, day: startOfDay(today) };
+  const previous = await HabitProgressModel.findOneAndUpdate(
+    filter,
+    [{ $set: { amount: { $round: [{ $max: [0, { $add: [{ $ifNull: ["$amount", 0] }, amount] }] }, 2] } } }],
+    { upsert: true, returnDocument: "before", updatePipeline: true },
+  ).lean();
+  const before = previous?.amount ?? 0;
+  const progress = roundAmount(Math.max(0, before + amount));
+
+  const reached = progress >= habit.goal.target;
+  const completed = Boolean(
+    await HabitLogModel.exists({ habitId, completedAt: filter.day, isProtected: { $ne: true } }),
+  );
+
+  // Kun den retning, man bevæger sig i, kan ændre status. Så fortrydes en vane, der er markeret som
+  // gjort på anden vis, ikke, bare fordi man lægger lidt til.
+  try {
+    if (amount > 0 && reached && !completed) {
+      const result = await completeHabit(userId, habitId);
+      return { progress, completedToday: true, streak: result.streak, totalPoints: result.totalPoints };
+    }
+    if (amount < 0 && !reached && completed) {
+      const result = await undoCompleteHabit(userId, habitId);
+      return { progress, completedToday: false, streak: result.streak, totalPoints: result.totalPoints };
+    }
+  } catch (err) {
+    // Et samtidigt kald har allerede gennemført eller fortrudt vanen, så status passer allerede
+    if (err instanceof HabitAlreadyCompletedError || err instanceof HabitNotCompletedError) {
+      return {
+        progress,
+        completedToday: err instanceof HabitAlreadyCompletedError,
+        streak: await streakFor(habitId, habit.weekdays),
+        totalPoints: null,
+      };
+    }
+    // Ellers (fx pointene er brugt) sættes fremgangen tilbage, så den passer med, om vanen er gennemført
+    await HabitProgressModel.updateOne(filter, { $set: { amount: before } });
+    throw err;
+  }
+
+  return { progress, completedToday: completed, streak: await streakFor(habitId, habit.weekdays), totalPoints: null };
 }
 
 // Regner vanens streak ud fra dens logs (gennemførte dage og skjolde)

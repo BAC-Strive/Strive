@@ -5,6 +5,7 @@ import type {
   HabitChanges,
   NewHabit,
   OverviewHabit,
+  ProgressResult,
   UndoResult,
 } from "../types/habit";
 
@@ -34,6 +35,18 @@ export function deleteHabit(id: string): Promise<void> {
 export function completeHabit(habitId: string): Promise<CompleteResult> {
   return request<CompleteResult>(`/habits/${encodeURIComponent(habitId)}/complete`, {
     method: "POST",
+  });
+}
+
+// Lægger amount til dagens fremgang på en vane med et mål (fx 0.5 liter eller 1 trin). Negativ trækker fra.
+// Når målet nås, gennemfører backend vanen automatisk.
+// 200 { progress, completedToday, streak, totalPoints }
+// Fejl: 400 "Vanen har ikke et mål" | 400 "Vanen skal ikke gennemføres i dag" | 404 "Vanen findes ikke"
+// | 409 "Du har ikke point nok til at fortryde gennemførslen"
+export function addProgress(habitId: string, amount: number): Promise<ProgressResult> {
+  return request<ProgressResult>(`/habits/${encodeURIComponent(habitId)}/progress`, {
+    method: "POST",
+    body: { amount },
   });
 }
 

@@ -28,6 +28,20 @@ export class HabitNotScheduledError extends AppError {
     }
 }
 
+// Der registreres fremgang på en vane uden mål
+export class HabitHasNoGoalError extends AppError {
+    constructor() {
+        super(400, "Vanen har ikke et mål");
+    }
+}
+
+// En vane med trin tæller i hele trin, så 0,5 trin giver ikke mening
+export class InvalidStepAmountError extends AppError {
+    constructor() {
+        super(400, "Trin skal registreres som hele tal");
+    }
+}
+
 // Dagen er allerede beskyttet med et skjold
 export class HabitAlreadyProtectedError extends AppError {
     constructor() {

@@ -16,7 +16,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { createHabit, deleteHabit, updateHabit } from "../api/habits";
 import DeleteHabitDialog from "../components/DeleteHabitDialog";
 import { ApiError } from "../api/client";
-import type { Difficulty } from "../types/habit";
+import type { Difficulty, Goal, GoalMode } from "../types/habit";
 import { COLORS } from "../theme/colors";
 
 type Props = NativeStackScreenProps<RootStackParamList, "HabitForm">;
@@ -38,11 +38,49 @@ const DIFFICULTIES: { value: Difficulty; label: string }[] = [
   { value: "svær", label: "Svær" },
 ];
 
+// null = intet mål, altså en almindelig "gjort"-vane
+const GOAL_MODES: { value: GoalMode | null; label: string }[] = [
+  { value: null, label: "Intet" },
+  { value: "amount", label: "Mængde" },
+  { value: "steps", label: "Trin" },
+];
+
+// Læser et tal skrevet på dansk: "0,5" er et halvt, og "8.000" er otte tusind. NaN, hvis det ikke er et tal.
+function parseNumber(text: string): number {
+  const value = text.replace(/\s/g, "");
+  if (value === "") return NaN;
+  if (value.includes(",")) return Number(value.replace(/\./g, "").replace(",", "."));
+  if (/^\d{1,3}(\.\d{3})+$/.test(value)) return Number(value.replace(/\./g, ""));
+  return Number(value);
+}
+
+// Viser et tal på dansk, fx 0.5 som "0,5"
+function formatNumber(value: number): string {
+  return String(value).replace(".", ",");
+}
+
 // Samme regler som backend, så brugeren får besked med det samme uden at vente på serveren.
 // Backend validerer stadig, da man kan kalde API'et uden om appen.
-function validate(name: string, weekdays: number[]): string | null {
+function validate(
+  name: string,
+  weekdays: number[],
+  goalMode: GoalMode | null,
+  target: string,
+  unit: string,
+): string | null {
   if (name.trim() === "") return "Navn skal udfyldes";
   if (weekdays.length === 0) return "Vælg mindst én dag";
+
+  if (goalMode) {
+    const value = parseNumber(target);
+    if (goalMode === "amount") {
+      if (!(value > 0) || value > 100000) return "Målet skal være et tal over 0";
+      if (unit.trim() === "") return "Enhed skal udfyldes, fx liter";
+    }
+    if (goalMode === "steps" && !(Number.isInteger(value) && value >= 1 && value <= 20)) {
+      return "Antal trin skal være et helt tal fra 1 til 20";
+    }
+  }
   return null;
 }
 
@@ -53,6 +91,10 @@ export default function HabitFormScreen({ navigation, route }: Props) {
   const [name, setName] = useState(habit?.name ?? "");
   const [weekdays, setWeekdays] = useState<number[]>(habit?.weekdays ?? []);
   const [difficulty, setDifficulty] = useState<Difficulty>(habit?.difficulty ?? "middel");
+  // Målet gemmes som tekst, mens man skriver, og laves først om til et tal, når man gemmer
+  const [goalMode, setGoalMode] = useState<GoalMode | null>(habit?.goal?.mode ?? null);
+  const [target, setTarget] = useState(habit?.goal ? formatNumber(habit.goal.target) : "");
+  const [unit, setUnit] = useState(habit?.goal?.unit ?? "");
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -69,20 +111,25 @@ export default function HabitFormScreen({ navigation, route }: Props) {
   }
 
   async function handleSubmit() {
-    const validationError = validate(name, weekdays);
+    const validationError = validate(name, weekdays, goalMode, target, unit);
     if (validationError) {
       setError(validationError);
       return;
     }
+
+    const goal: Goal | null = goalMode
+      ? { mode: goalMode, target: parseNumber(target), unit: unit.trim() || undefined }
+      : null;
 
     setError(null);
     setIsSubmitting(true);
     try {
       const values = { name: name.trim(), weekdays, difficulty };
       if (habit) {
-        await updateHabit(habit._id, values);
+        // goal: null fjerner et eksisterende mål
+        await updateHabit(habit._id, { ...values, goal });
       } else {
-        await createHabit(values);
+        await createHabit({ ...values, goal: goal ?? undefined });
       }
       // Tilbage til oversigten, som selv henter vanerne igen via useFocusEffect
       navigation.goBack();
@@ -180,6 +227,60 @@ export default function HabitFormScreen({ navigation, route }: Props) {
           </View>
         </View>
 
+        <View style={styles.field}>
+          <Text style={styles.label}>Mål for dagen</Text>
+          <View style={styles.row}>
+            {GOAL_MODES.map((option) => {
+              const selected = goalMode === option.value;
+              return (
+                <Pressable
+                  key={option.label}
+                  onPress={() => setGoalMode(option.value)}
+                  style={[styles.difficulty, selected && styles.difficultySelected]}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: selected }}
+                >
+                  <Text style={[styles.difficultyText, selected && styles.difficultySelectedText]}>
+                    {option.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {goalMode ? (
+            <>
+              <View style={[styles.row, styles.goalInputs]}>
+                <TextInput
+                  style={[styles.input, styles.goalInput]}
+                  value={target}
+                  onChangeText={setTarget}
+                  placeholder={goalMode === "amount" ? "Mål, fx 2" : "Antal trin, fx 4"}
+                  placeholderTextColor={COLORS.muted}
+                  // Trin er hele tal, mængde må have komma
+                  keyboardType={goalMode === "amount" ? "decimal-pad" : "number-pad"}
+                  maxLength={7}
+                  accessibilityLabel={goalMode === "amount" ? "Mål" : "Antal trin"}
+                />
+                <TextInput
+                  style={[styles.input, styles.goalInput]}
+                  value={unit}
+                  onChangeText={setUnit}
+                  placeholder={goalMode === "amount" ? "Enhed, fx liter" : "Enhed (valgfri)"}
+                  placeholderTextColor={COLORS.muted}
+                  maxLength={20}
+                  accessibilityLabel="Enhed"
+                />
+              </View>
+              <Text style={styles.hint}>
+                {goalMode === "amount"
+                  ? "Du skriver selv, hvor meget du har klaret, fx 0,5 liter. Vanen er gennemført, når du når målet."
+                  : "Du trykker én gang for hvert trin, fx hver øvelse. Vanen er gennemført ved det sidste trin."}
+              </Text>
+            </>
+          ) : null}
+        </View>
+
         {error ? <Text style={styles.error}>{error}</Text> : null}
 
         <Pressable
@@ -260,6 +361,9 @@ const styles = StyleSheet.create({
   difficultySelected: { borderColor: COLORS.green, borderWidth: 1.5 },
   difficultyText: { fontSize: 16, color: COLORS.muted },
   difficultySelectedText: { color: COLORS.greenDark, fontWeight: "600" },
+  goalInputs: { marginTop: 12 },
+  goalInput: { flex: 1 },
+  hint: { fontSize: 13, color: COLORS.muted, marginTop: 8, lineHeight: 18 },
   error: { color: COLORS.error, fontSize: 14, marginBottom: 12 },
   button: {
     backgroundColor: COLORS.green,

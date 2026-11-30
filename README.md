@@ -110,9 +110,11 @@ Alle routes undtagen `/health` og `/auth/register` og `/auth/login` kræver head
 | `POST /auth/register` | Opretter bruger og logger ind | 201 `{ token, user }` |
 | `POST /auth/login` | Logger ind med email og adgangskode | 200 `{ token, user }` |
 | `GET /auth/me` | Henter den indloggede bruger | 200 `{ user }` |
-| `GET /habits` | Brugerens vaner, nyeste først, med `streak`, `completedToday`, `protectedToday`, `scheduledToday` og `protection { available, cost, reason }` | 200 |
-| `POST /habits` | Opretter en vane (`name`, `weekdays`, `difficulty`) | 201 |
-| `DELETE /habits/:id` | Sletter en vane og dens gennemførsler | 204 |
+| `GET /habits` | Brugerens vaner, nyeste først, med `streak`, `completedToday`, `protectedToday`, `scheduledToday`, `progress` og `protection { available, cost, reason }` | 200 |
+| `POST /habits` | Opretter en vane (`name`, `weekdays`, `difficulty` og valgfrit `goal`) | 201 |
+| `PATCH /habits/:id` | Redigerer en vane. Kun de sendte felter ændres, og `goal: null` fjerner målet | 200 |
+| `DELETE /habits/:id` | Sletter en vane og dens gennemførsler og fremgang | 204 |
+| `POST /habits/:id/progress` | Lægger `amount` til dagens fremgang (negativ trækker fra). Når målet nås, gennemføres vanen automatisk | 200 `{ progress, completedToday, streak, totalPoints }` |
 | `POST /habits/:id/complete` | Gennemfører vanen i dag. Er dagen beskyttet med et skjold, bliver skjoldet til en gennemførsel, og prisen refunderes | 201 `{ pointsAwarded, pointsRefunded, streak, totalPoints }` |
 | `DELETE /habits/:id/complete` | Fortryder dagens gennemførsel. Fejler, hvis pointene er brugt | 200 `{ pointsRemoved, streak, totalPoints }` |
 | `POST /habits/:id/protect` | Køber et skjold til i dag, så streaken ikke brydes (koster 3 gange dagens point for vanen) | 201 `{ pointsSpent, totalPoints }` |
@@ -125,6 +127,8 @@ For skjold og fortryd giver `409` også: vanen er allerede beskyttet eller ikke 
 **Skjold (streak-beskyttelse):** et skjold gælder kun for i dag og kun på en dag, vanen er planlagt til. Det tæller ikke med i streaken, men bryder den heller ikke. Man kan ikke beskytte en vane uden streak eller en dag, der allerede er gennemført eller beskyttet. Gennemfører man dagen alligevel, refunderes skjoldet. Point kan ikke komme under 0.
 
 `weekdays` er et tal fra 0 til 6 som i `Date.getDay()`: 0 er søndag og 6 er lørdag.
+
+**Mål (`goal`):** en vane kan have et mål for dagen. `{ mode: "amount", target: 2, unit: "liter" }` betyder, at man selv skriver mængden (fx 0,5). `{ mode: "steps", target: 4, unit: "øvelser" }` betyder ét tryk pr. trin (enheden er valgfri, og der kan højst være 20 trin). Fremgangen gemmes for sig, og først når den når målet, oprettes en gennemførsel med point og streak som ved `POST /habits/:id/complete`. Trækker man fra, så man kommer under målet, fortrydes gennemførslen. `totalPoints` er `null`, hvis pointene ikke ændrede sig.
 
 ## Gode at vide
 

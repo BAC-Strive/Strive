@@ -13,6 +13,7 @@ import {
   HabitNotProtectedError,
   HabitDayTakenError,
   NoStreakToProtectError,
+  HabitHasNoGoalError,
 } from "../../src/errors/habitErrors";
 import { NotEnoughPointsError, PointsAlreadySpentError } from "../../src/errors/pointsErrors";
 
@@ -92,6 +93,44 @@ describe("POST /habits", () => {
     expect(service.createHabit).not.toHaveBeenCalled();
   });
 
+  it("gemmer et mål med mængde og enhed", async () => {
+    service.createHabit.mockResolvedValue({} as never);
+    const goal = { mode: "amount", target: 2, unit: "liter" };
+
+    const res = await request(app).post("/habits").set(auth).send({ ...validHabit, goal });
+
+    expect(res.status).toBe(201);
+    expect(service.createHabit).toHaveBeenCalledWith(userId, { ...validHabit, goal });
+  });
+
+  it("svarer 400, hvis et mål med mængde mangler en enhed", async () => {
+    const goal = { mode: "amount", target: 2, unit: " " };
+
+    const res = await request(app).post("/habits").set(auth).send({ ...validHabit, goal });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ message: "Enhed skal udfyldes" });
+    expect(service.createHabit).not.toHaveBeenCalled();
+  });
+
+  it("svarer 400, hvis antal trin ikke er et helt tal", async () => {
+    const goal = { mode: "steps", target: 2.5 };
+
+    const res = await request(app).post("/habits").set(auth).send({ ...validHabit, goal });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ message: "Antal trin skal være et helt tal" });
+  });
+
+  it("svarer 400 ved en ukendt type mål", async () => {
+    const goal = { mode: "tid", target: 30 };
+
+    const res = await request(app).post("/habits").set(auth).send({ ...validHabit, goal });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ message: "Målet skal være mængde eller trin" });
+  });
+
   it("svarer 400 ved ugyldig JSON", async () => {
     const res = await request(app)
       .post("/habits")
@@ -161,6 +200,85 @@ describe("PATCH /habits/:id", () => {
 
     expect(res.status).toBe(401);
     expect(service.updateHabit).not.toHaveBeenCalled();
+  });
+
+  it("sender goal: null videre, så målet kan fjernes", async () => {
+    service.updateHabit.mockResolvedValue({} as never);
+
+    const res = await request(app).patch(`/habits/${habitId}`).set(auth).send({ goal: null });
+
+    expect(res.status).toBe(200);
+    expect(service.updateHabit).toHaveBeenCalledWith(userId, habitId, { goal: null });
+  });
+});
+
+describe("POST /habits/:id/progress", () => {
+  it("svarer 200 med fremgang, status, streak og point", async () => {
+    const result = { progress: 2, completedToday: true, streak: 3, totalPoints: 70 };
+    service.addProgress.mockResolvedValue(result);
+
+    const res = await request(app).post(`/habits/${habitId}/progress`).set(auth).send({ amount: 0.5 });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual(result);
+    expect(service.addProgress).toHaveBeenCalledWith(userId, habitId, 0.5);
+  });
+
+  it("tillader et negativt tal, så man kan rette et fejltryk", async () => {
+    service.addProgress.mockResolvedValue({ progress: 1, completedToday: false, streak: 0, totalPoints: null });
+
+    const res = await request(app).post(`/habits/${habitId}/progress`).set(auth).send({ amount: -1 });
+
+    expect(res.status).toBe(200);
+    expect(service.addProgress).toHaveBeenCalledWith(userId, habitId, -1);
+  });
+
+  it("svarer 400 og registrerer intet, hvis mængden er 0", async () => {
+    const res = await request(app).post(`/habits/${habitId}/progress`).set(auth).send({ amount: 0 });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ message: "Mængden må ikke være 0" });
+    expect(service.addProgress).not.toHaveBeenCalled();
+  });
+
+  it("svarer 400, hvis mængden ikke er et tal", async () => {
+    const res = await request(app).post(`/habits/${habitId}/progress`).set(auth).send({ amount: "0,5" });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ message: "Mængden skal være et tal" });
+  });
+
+  it("svarer 400, hvis vanen ikke har et mål", async () => {
+    service.addProgress.mockRejectedValue(new HabitHasNoGoalError());
+
+    const res = await request(app).post(`/habits/${habitId}/progress`).set(auth).send({ amount: 1 });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ message: "Vanen har ikke et mål" });
+  });
+
+  it("svarer 404, hvis vanen ikke findes eller tilhører en anden", async () => {
+    service.addProgress.mockRejectedValue(new HabitNotFoundError());
+
+    const res = await request(app).post(`/habits/${habitId}/progress`).set(auth).send({ amount: 1 });
+
+    expect(res.status).toBe(404);
+  });
+
+  it("svarer 409, hvis man trækker fra, og pointene allerede er brugt", async () => {
+    service.addProgress.mockRejectedValue(new PointsAlreadySpentError());
+
+    const res = await request(app).post(`/habits/${habitId}/progress`).set(auth).send({ amount: -1 });
+
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ message: "Du har ikke point nok til at fortryde gennemførslen" });
+  });
+
+  it("svarer 401 uden token", async () => {
+    const res = await request(app).post(`/habits/${habitId}/progress`).send({ amount: 1 });
+
+    expect(res.status).toBe(401);
+    expect(service.addProgress).not.toHaveBeenCalled();
   });
 });
 
