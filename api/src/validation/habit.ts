@@ -25,4 +25,11 @@ export const createHabitSchema = z.object(
   "Ugyldigt input"
 );
 
+// Redigering (US7): samme regler som ved oprettelse, men alle felter er valgfrie,
+// så man kun sender det, der er ændret. Ukendte felter (fx userId) fjernes af zod.
+export const updateHabitSchema = createHabitSchema
+  .partial()
+  .refine((input) => Object.keys(input).length > 0, "Angiv mindst ét felt, der skal ændres");
+
 export type CreateHabitInput = z.infer<typeof createHabitSchema>;
+export type UpdateHabitInput = z.infer<typeof updateHabitSchema>;

@@ -27,6 +27,7 @@ jest.mock("../../src/models/habits", () => ({
     find: jest.fn(),
     create: jest.fn(),
     findOne: jest.fn(),
+    findOneAndUpdate: jest.fn(),
     deleteOne: jest.fn(),
   },
 }));
@@ -45,7 +46,10 @@ jest.mock("../../src/models/habitLogs", () => ({
 }));
 
 // Fortæller TypeScript, at metoderne nu er mocks, så vi kan bruge fx mockResolvedValue
-const habitModel = HabitModel as unknown as Record<"find" | "create" | "findOne" | "deleteOne", jest.Mock>;
+const habitModel = HabitModel as unknown as Record<
+  "find" | "create" | "findOne" | "findOneAndUpdate" | "deleteOne",
+  jest.Mock
+>;
 const habitLogModel = HabitLogModel as unknown as Record<
   "deleteMany" | "deleteOne" | "create" | "find" | "findOneAndDelete" | "findOneAndUpdate" | "updateOne",
   jest.Mock
@@ -132,6 +136,45 @@ describe("createHabit", () => {
 
     expect(habitModel.create).toHaveBeenCalledWith({ userId, ...input });
     expect(result).toEqual(saved);
+  });
+});
+
+describe("updateHabit", () => {
+  // findOneAndUpdate(...).lean() er en kæde, så mocken skal returnere et objekt med lean
+  function mockUpdate(result: unknown) {
+    habitModel.findOneAndUpdate.mockReturnValue({ lean: jest.fn().mockResolvedValue(result) });
+  }
+
+  it("ændrer kun de sendte felter på brugerens egen vane og returnerer den (US7)", async () => {
+    const updated = { _id: habitId, userId, ...input, name: "Nyt navn" };
+    mockUpdate(updated);
+
+    const result = await habitService.updateHabit(userId, habitId, { name: "Nyt navn" });
+
+    // userId i filteret er det, der forhindrer, at man ændrer andres vaner
+    expect(habitModel.findOneAndUpdate).toHaveBeenCalledWith(
+      { _id: habitId, userId },
+      { $set: { name: "Nyt navn" } },
+      { returnDocument: "after", runValidators: true },
+    );
+    expect(result).toEqual(updated);
+  });
+
+  it("kaster HabitNotFoundError, hvis vanen ikke findes eller tilhører en anden", async () => {
+    mockUpdate(null);
+
+    await expect(habitService.updateHabit(userId, habitId, { name: "Nyt navn" })).rejects.toThrow(
+      HabitNotFoundError,
+    );
+  });
+
+  it("rører ikke vanens logs, så gamle gennemførsler beholder deres point", async () => {
+    mockUpdate({ _id: habitId, userId, ...input, difficulty: "svær" });
+
+    await habitService.updateHabit(userId, habitId, { difficulty: "svær" });
+
+    expect(habitLogModel.updateOne).not.toHaveBeenCalled();
+    expect(habitLogModel.deleteMany).not.toHaveBeenCalled();
   });
 });
 

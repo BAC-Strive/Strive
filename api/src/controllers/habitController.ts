@@ -1,7 +1,7 @@
 import { Router } from "express";
 import * as habitService from "../services/habitService";
 import * as rewardService from "../services/rewardService";
-import { createHabitSchema } from "../validation/habit";
+import { createHabitSchema, updateHabitSchema } from "../validation/habit";
 import { parseOrThrow } from "../validation/auth";
 import { requireAuth } from "../middleware/requireAuth";
 
@@ -24,6 +24,15 @@ habitRouter.post("/", async (req, res) => {
   const input = parseOrThrow(createHabitSchema, req.body);
   const habit = await habitService.createHabit(req.userId!, input);
   res.status(201).json(habit);
+});
+
+// PATCH /habits/:id: redigerer navn, ugedage og/eller sværhedsgrad (US7)
+habitRouter.patch("/:id", async (req, res) => {
+  // Kaster ValidationError (400) ved ugyldigt input og HabitNotFoundError (404), hvis vanen
+  // ikke findes eller tilhører en anden. Ugyldigt id giver 400 (CastError).
+  const input = parseOrThrow(updateHabitSchema, req.body);
+  const habit = await habitService.updateHabit(req.userId!, req.params.id, input);
+  res.status(200).json(habit);
 });
 
 // DELETE /habits/:id: sletter en vane og dens gennemførsler (US9)

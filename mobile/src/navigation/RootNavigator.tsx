@@ -7,11 +7,12 @@ import LoginSignupScreen from "../screens/LoginSignupScreen";
 import HabitOverviewScreen from "../screens/HabitOverviewScreen";
 import HabitFormScreen from "../screens/HabitFormScreen";
 import ProfileScreen from "../screens/ProfileScreen";
+import type { Habit } from "../types/habit";
 
 export type RootStackParamList = {
   LoginSignup: undefined;
   HabitOverview: undefined;
-  HabitForm: undefined;
+  HabitForm: { habit?: Habit } | undefined; // med habit = rediger, uden = ny vane
   Profile: undefined;
 };
 
@@ -54,7 +55,11 @@ export default function RootNavigator() {
               headerRight: () => <ProfileButton onPress={() => navigation.navigate("Profile")} />,
             })}
           />
-          <Stack.Screen name="HabitForm" component={HabitFormScreen} options={{ title: "Ny vane" }} />
+          <Stack.Screen
+            name="HabitForm"
+            component={HabitFormScreen}
+            options={({ route }) => ({ title: route.params?.habit ? "Rediger vane" : "Ny vane" })}
+          />
           <Stack.Screen name="Profile" component={ProfileScreen} options={{ title: "Profil" }} />
         </>
       ) : (

@@ -6,7 +6,7 @@ import {
   HabitNotCompletedError,
   HabitNotScheduledError,
 } from "../errors/habitErrors";
-import type { CreateHabitInput } from "../validation/habit";
+import type { CreateHabitInput, UpdateHabitInput } from "../validation/habit";
 import { pointsFor, incrementPoints, decrementPoints } from "./pointsService";
 import { PROTECTION_REASON_TEXT, protectionStatus } from "./rewardService";
 import { calculate, isCompletedToday, includesDay, splitLogDates, startOfDay } from "./streakService";
@@ -72,6 +72,21 @@ export async function getOverview(userId: string) {
 export async function createHabit(userId: string, input: CreateHabitInput) {
   const habit = await HabitModel.create({ userId, ...input });
   return habit.toObject();
+}
+
+// Redigerer en vane (US7). Input er allerede valideret af updateHabitSchema, så kun de
+// felter, der er sendt med, ændres. Gamle gennemførsler beholder de point, de gav.
+export async function updateHabit(userId: string, habitId: string, input: UpdateHabitInput) {
+  // userId i filteret sikrer, at man kun kan ændre sine egne vaner
+  const habit = await HabitModel.findOneAndUpdate(
+    { _id: habitId, userId },
+    { $set: input },
+    { returnDocument: "after", runValidators: true },
+  ).lean();
+  if (!habit) {
+    throw new HabitNotFoundError();
+  }
+  return habit;
 }
 
 // Sletter en vane og alle dens gennemførsler (US9)

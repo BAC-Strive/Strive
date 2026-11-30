@@ -12,7 +12,9 @@ import {
 } from "react-native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import type { RootStackParamList } from "../navigation/RootNavigator";
-import { createHabit } from "../api/habits";
+import { Ionicons } from "@expo/vector-icons";
+import { createHabit, deleteHabit, updateHabit } from "../api/habits";
+import DeleteHabitDialog from "../components/DeleteHabitDialog";
 import { ApiError } from "../api/client";
 import type { Difficulty } from "../types/habit";
 import { COLORS } from "../theme/colors";
@@ -44,12 +46,20 @@ function validate(name: string, weekdays: number[]): string | null {
   return null;
 }
 
-export default function HabitFormScreen({ navigation }: Props) {
-  const [name, setName] = useState("");
-  const [weekdays, setWeekdays] = useState<number[]>([]);
-  const [difficulty, setDifficulty] = useState<Difficulty>("middel");
+export default function HabitFormScreen({ navigation, route }: Props) {
+  // Er der en vane med, redigerer vi den (US7). Ellers oprettes en ny (US6).
+  const habit = route.params?.habit;
+
+  const [name, setName] = useState(habit?.name ?? "");
+  const [weekdays, setWeekdays] = useState<number[]>(habit?.weekdays ?? []);
+  const [difficulty, setDifficulty] = useState<Difficulty>(habit?.difficulty ?? "middel");
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Sletning (US9) ligger på redigeringsskærmen, så man ikke sletter en vane ved et fejltryk i oversigten
+  const [showDeleteDialog, setShowDeleteDialog] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   // Tilføjer dagen, hvis den ikke er valgt, ellers fjernes den
   function toggleDay(day: number) {
@@ -68,13 +78,43 @@ export default function HabitFormScreen({ navigation }: Props) {
     setError(null);
     setIsSubmitting(true);
     try {
-      await createHabit({ name: name.trim(), weekdays, difficulty });
+      const values = { name: name.trim(), weekdays, difficulty };
+      if (habit) {
+        await updateHabit(habit._id, values);
+      } else {
+        await createHabit(values);
+      }
       // Tilbage til oversigten, som selv henter vanerne igen via useFocusEffect
       navigation.goBack();
     } catch (err) {
       // ApiError indeholder backends besked, fx "Navn må højst være 50 tegn"
       setError(err instanceof ApiError ? err.message : "Noget gik galt. Prøv igen.");
       setIsSubmitting(false);
+    }
+  }
+
+  function closeDeleteDialog() {
+    setShowDeleteDialog(false);
+    setDeleteError(null);
+  }
+
+  async function handleDelete() {
+    if (!habit) return;
+
+    setIsDeleting(true);
+    setDeleteError(null);
+    try {
+      await deleteHabit(habit._id);
+      // Oversigten henter vanerne igen via useFocusEffect, så den slettede vane er væk
+      navigation.goBack();
+    } catch (err) {
+      // 404: vanen er allerede slettet (fx på en anden telefon), så målet er nået
+      if (err instanceof ApiError && err.status === 404) {
+        navigation.goBack();
+        return;
+      }
+      setDeleteError(err instanceof ApiError ? err.message : "Kunne ikke slette vanen");
+      setIsDeleting(false);
     }
   }
 
@@ -151,10 +191,30 @@ export default function HabitFormScreen({ navigation }: Props) {
           {isSubmitting ? (
             <ActivityIndicator color={COLORS.white} />
           ) : (
-            <Text style={styles.buttonText}>Gem vane</Text>
+            <Text style={styles.buttonText}>{habit ? "Gem ændringer" : "Gem vane"}</Text>
           )}
         </Pressable>
+
+        {habit ? (
+          <Pressable
+            onPress={() => setShowDeleteDialog(true)}
+            disabled={isSubmitting}
+            style={({ pressed }) => [styles.deleteButton, pressed && styles.pressed]}
+            accessibilityRole="button"
+          >
+            <Ionicons name="trash-outline" size={20} color={COLORS.error} />
+            <Text style={styles.deleteButtonText}>Slet vane</Text>
+          </Pressable>
+        ) : null}
       </ScrollView>
+
+      <DeleteHabitDialog
+        habit={showDeleteDialog && habit ? habit : null}
+        isDeleting={isDeleting}
+        error={deleteError}
+        onCancel={closeDeleteDialog}
+        onConfirm={handleDelete}
+      />
     </KeyboardAvoidingView>
   );
 }
@@ -209,4 +269,16 @@ const styles = StyleSheet.create({
   },
   pressed: { opacity: 0.7 },
   buttonText: { color: COLORS.white, fontSize: 17, fontWeight: "600" },
+  deleteButton: {
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
+    gap: 6,
+    marginTop: 12,
+    paddingVertical: 16,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: COLORS.error,
+  },
+  deleteButtonText: { color: COLORS.error, fontSize: 17, fontWeight: "600" },
 });
