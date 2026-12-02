@@ -6,7 +6,6 @@ import { Ionicons } from "@expo/vector-icons";
 import type { RootStackParamList } from "../navigation/RootNavigator";
 import {
   completeHabit,
-  deleteHabit,
   getHabits,
   protectHabit,
   undoCompleteHabit,
@@ -14,10 +13,9 @@ import {
 } from "../api/habits";
 import { ApiError } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
-import type { Habit, OverviewHabit } from "../types/habit";
+import type { OverviewHabit } from "../types/habit";
 import HabitCard from "../components/HabitCard";
 import PointsBadge from "../components/PointsBadge";
-import DeleteHabitDialog from "../components/DeleteHabitDialog";
 import { COLORS } from "../theme/colors";
 
 type Props = NativeStackScreenProps<RootStackParamList, "HabitOverview">;
@@ -48,11 +46,6 @@ export default function HabitOverviewScreen({ navigation }: Props) {
   // Kort besked under et kort (vane-id → tekst), fx at et skjold er refunderet
   const [notices, setNotices] = useState<Record<string, string>>({});
 
-  // Vanen, der er ved at blive slettet. null betyder, at dialogen er lukket.
-  const [habitToDelete, setHabitToDelete] = useState<Habit | null>(null);
-  const [isDeleting, setIsDeleting] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
-
   // Henter vanerne fra serveren. isActive bliver false, hvis man forlader skærmen, før svaret kommer,
   // så vi ikke opdaterer en skærm, der ikke vises.
   const loadHabits = useCallback(async (isActive: () => boolean = () => true) => {
@@ -69,7 +62,7 @@ export default function HabitOverviewScreen({ navigation }: Props) {
     }
   }, []);
 
-  // Henter vanerne, hver gang skærmen vises, også når man kommer tilbage fra "Ny vane".
+  // Henter vanerne, hver gang skærmen vises, også når man kommer tilbage fra "Ny vane" eller "Rediger vane".
   // useCallback sørger for, at det kun sker ved fokus og ikke ved hver render.
   useFocusEffect(
     useCallback(() => {
@@ -139,38 +132,6 @@ export default function HabitOverviewScreen({ navigation }: Props) {
     });
   }
 
-  function closeDeleteDialog() {
-    setHabitToDelete(null);
-    setDeleteError(null);
-  }
-
-  async function handleDelete() {
-    if (!habitToDelete) return;
-    const id = habitToDelete._id;
-
-    setIsDeleting(true);
-    setDeleteError(null);
-    try {
-      await deleteHabit(id);
-      removeFromList(id);
-    } catch (err) {
-      // 404: vanen findes ikke længere (fx slettet på en anden telefon), så den skal også væk her
-      if (err instanceof ApiError && err.status === 404) {
-        removeFromList(id);
-      } else {
-        setDeleteError(err instanceof ApiError ? err.message : "Kunne ikke slette vanen");
-      }
-    } finally {
-      setIsDeleting(false);
-    }
-  }
-
-  // Fjerner vanen fra listen med det samme, så vi ikke skal hente alle vaner igen
-  function removeFromList(id: string) {
-    setHabits((current) => current.filter((habit) => habit._id !== id));
-    closeDeleteDialog();
-  }
-
   // Spinner vises kun første gang. Senere opdateres listen stille i baggrunden.
   if (isLoading) {
     return (
@@ -183,73 +144,64 @@ export default function HabitOverviewScreen({ navigation }: Props) {
   const now = new Date();
 
   return (
-    <>
-      <FlatList
-        style={styles.screen}
-        contentContainerStyle={styles.content}
-        data={habits}
-        keyExtractor={(habit) => habit._id}
-        renderItem={({ item }) => (
-          // Langt tryk på kortet åbner slet-dialogen. Knapperne i kortet virker stadig som normalt.
-          <Pressable
-            onLongPress={() => setHabitToDelete(item)}
-            accessibilityHint="Hold inde for at slette vanen"
-          >
-            <HabitCard
-              id={item._id}
-              name={item.name}
-              streak={item.streak}
-              completedToday={item.completedToday}
-              scheduledToday={item.scheduledToday}
-              protectedToday={item.protectedToday}
-              protection={item.protection}
-              notice={notices[item._id]}
-              totalPoints={user?.totalPoints}
-              onComplete={handleComplete}
-              onUndo={handleUndo}
-              onProtect={handleProtect}
-              onUnprotect={handleUnprotect}
-            />
-          </Pressable>
-        )}
-        ListHeaderComponent={
-          <View style={styles.header}>
-            <View style={styles.headerRow}>
-              <View style={styles.headerText}>
-                <Text style={styles.greeting}>
-                  {greeting(now.getHours())}
-                  {user ? `, ${user.username}` : ""}
-                </Text>
-                <Text style={styles.date}>{formatDate(now)}</Text>
-              </View>
-              {user && <PointsBadge points={user.totalPoints} />}
+    <FlatList
+      style={styles.screen}
+      contentContainerStyle={styles.content}
+      data={habits}
+      keyExtractor={(habit) => habit._id}
+      renderItem={({ item }) => (
+        // Tryk på kortet åbner redigering (US7). Knapperne i kortet virker stadig som normalt,
+        // fordi den inderste knap får trykket.
+        <Pressable
+          onPress={() => navigation.navigate("HabitForm", { habit: item })}
+          accessibilityHint="Tryk for at redigere vanen"
+        >
+          <HabitCard
+            id={item._id}
+            name={item.name}
+            streak={item.streak}
+            completedToday={item.completedToday}
+            scheduledToday={item.scheduledToday}
+            protectedToday={item.protectedToday}
+            protection={item.protection}
+            notice={notices[item._id]}
+            totalPoints={user?.totalPoints}
+            onComplete={handleComplete}
+            onUndo={handleUndo}
+            onProtect={handleProtect}
+            onUnprotect={handleUnprotect}
+          />
+        </Pressable>
+      )}
+      ListHeaderComponent={
+        <View style={styles.header}>
+          <View style={styles.headerRow}>
+            <View style={styles.headerText}>
+              <Text style={styles.greeting}>
+                {greeting(now.getHours())}
+                {user ? `, ${user.username}` : ""}
+              </Text>
+              <Text style={styles.date}>{formatDate(now)}</Text>
             </View>
-            {error ? <Text style={styles.error}>{error}</Text> : null}
+            {user && <PointsBadge points={user.totalPoints} />}
           </View>
-        }
-        ListEmptyComponent={
-          error ? undefined : <Text style={styles.empty}>Du har ingen vaner endnu. Opret din første!</Text>
-        }
-        ListFooterComponent={
-          <Pressable
-            onPress={() => navigation.navigate("HabitForm")}
-            style={({ pressed }) => [styles.newButton, pressed && styles.pressed]}
-            accessibilityRole="button"
-          >
-            <Ionicons name="add" size={22} color={COLORS.muted} />
-            <Text style={styles.newButtonText}>Ny vane</Text>
-          </Pressable>
-        }
-      />
-
-      <DeleteHabitDialog
-        habit={habitToDelete}
-        isDeleting={isDeleting}
-        error={deleteError}
-        onCancel={closeDeleteDialog}
-        onConfirm={handleDelete}
-      />
-    </>
+          {error ? <Text style={styles.error}>{error}</Text> : null}
+        </View>
+      }
+      ListEmptyComponent={
+        error ? undefined : <Text style={styles.empty}>Du har ingen vaner endnu. Opret din første!</Text>
+      }
+      ListFooterComponent={
+        <Pressable
+          onPress={() => navigation.navigate("HabitForm")}
+          style={({ pressed }) => [styles.newButton, pressed && styles.pressed]}
+          accessibilityRole="button"
+        >
+          <Ionicons name="add" size={22} color={COLORS.muted} />
+          <Text style={styles.newButtonText}>Ny vane</Text>
+        </Pressable>
+      }
+    />
   );
 }
 

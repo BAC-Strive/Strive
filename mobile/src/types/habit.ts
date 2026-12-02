@@ -57,3 +57,6 @@ export type OverviewHabit = Habit & {
 
 // Det man sender ved oprettelse. Resten sætter backend selv.
 export type NewHabit = Pick<Habit, "name" | "weekdays" | "difficulty">;
+
+// Det man sender ved redigering (US7). Kun de felter, der er ændret, skal med.
+export type HabitChanges = Partial<NewHabit>;

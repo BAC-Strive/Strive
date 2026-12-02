@@ -2,6 +2,7 @@ import { request } from "./client";
 import type {
   CompleteResult,
   Habit,
+  HabitChanges,
   NewHabit,
   OverviewHabit,
   ProtectResult,
@@ -17,6 +18,12 @@ export function getHabits(): Promise<OverviewHabit[]> {
 // Opretter en vane og returnerer den gemte vane (US6)
 export function createHabit(habit: NewHabit): Promise<Habit> {
   return request<Habit>("/habits", { method: "POST", body: habit });
+}
+
+// Redigerer en vane og returnerer den opdaterede vane (US7)
+// Fejl: 400 ved ugyldigt input | 404 "Vanen findes ikke"
+export function updateHabit(id: string, changes: HabitChanges): Promise<Habit> {
+  return request<Habit>(`/habits/${encodeURIComponent(id)}`, { method: "PATCH", body: changes });
 }
 
 // Sletter en vane og alle dens gennemførsler (US9)

@@ -104,6 +104,66 @@ describe("POST /habits", () => {
   });
 });
 
+describe("PATCH /habits/:id", () => {
+  it("svarer 200 med den opdaterede vane (US7)", async () => {
+    const updated = { _id: habitId, userId, ...validHabit, name: "Nyt navn" };
+    service.updateHabit.mockResolvedValue(updated as never);
+
+    const res = await request(app).patch(`/habits/${habitId}`).set(auth).send({ name: "Nyt navn" });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual(updated);
+    expect(service.updateHabit).toHaveBeenCalledWith(userId, habitId, { name: "Nyt navn" });
+  });
+
+  it("sender kun det rensede input videre, så userId ikke kan ændres", async () => {
+    service.updateHabit.mockResolvedValue({} as never);
+    const otherUser = new Types.ObjectId().toString();
+
+    await request(app)
+      .patch(`/habits/${habitId}`)
+      .set(auth)
+      .send({ name: "  Nyt navn  ", weekdays: [5, 1, 1], userId: otherUser });
+
+    expect(service.updateHabit).toHaveBeenCalledWith(userId, habitId, {
+      name: "Nyt navn",
+      weekdays: [1, 5],
+    });
+  });
+
+  it("svarer 400 og ændrer intet ved tomt navn (samme validering som ved oprettelse)", async () => {
+    const res = await request(app).patch(`/habits/${habitId}`).set(auth).send({ name: "   " });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ message: "Navn skal udfyldes" });
+    expect(service.updateHabit).not.toHaveBeenCalled();
+  });
+
+  it("svarer 400, hvis der ikke er nogen felter at ændre", async () => {
+    const res = await request(app).patch(`/habits/${habitId}`).set(auth).send({});
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ message: "Angiv mindst ét felt, der skal ændres" });
+    expect(service.updateHabit).not.toHaveBeenCalled();
+  });
+
+  it("svarer 404, hvis vanen ikke findes eller tilhører en anden", async () => {
+    service.updateHabit.mockRejectedValue(new HabitNotFoundError());
+
+    const res = await request(app).patch(`/habits/${habitId}`).set(auth).send({ name: "Nyt navn" });
+
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ message: "Vanen findes ikke" });
+  });
+
+  it("svarer 401 uden token", async () => {
+    const res = await request(app).patch(`/habits/${habitId}`).send({ name: "Nyt navn" });
+
+    expect(res.status).toBe(401);
+    expect(service.updateHabit).not.toHaveBeenCalled();
+  });
+});
+
 describe("DELETE /habits/:id", () => {
   it("svarer 204 uden indhold (US9)", async () => {
     service.deleteHabit.mockResolvedValue();
