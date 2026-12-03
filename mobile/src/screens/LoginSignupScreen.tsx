@@ -83,7 +83,7 @@ export default function LoginSignupScreen() {
       {/* Skubber indholdet op, så tastaturet ikke dækker knappen */}
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          <Text style={styles.title}>{isRegister ? "Opret konto" : "Velkommen tilbage"}</Text>
+          <Text style={styles.title}>{isRegister ? "Opret konto" : "Velkommen"}</Text>
           <Text style={styles.subtitle}>
             {isRegister ? "Kom i gang med at bygge dine vaner" : "Log ind for at se dine vaner"}
           </Text>
