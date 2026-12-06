@@ -61,7 +61,16 @@ npm run dev
 
 Tjek, at serveren kører: `http://localhost:3000/health` skal svare `{ "status": "ok" }`.
 
-**Alt i Docker:** `docker compose up --build` starter både MongoDB og API'et. Det kræver, at `api/.env` findes.
+**Alt i Docker (backend og mobilapp):** med én kommando startes MongoDB, API'et og Expo-serveren til mobilappen.
+
+1. Start Docker Desktop.
+2. Kopiér `.env.example` til `.env` i projektets rod, og sæt `HOST_IP` til computerens IP på samme wifi som telefonen (Windows: `ipconfig` og *IPv4 Address*).
+3. Er du logget ind i Expo Go på telefonen, skal Expo CLI i containeren være logget ind som samme bruger. Læg en access token fra expo.dev (*Account settings, Access tokens*) i `.env` som `EXPO_TOKEN`. Er du ikke logget ind i Expo Go, kan den stå tom. Tokenen må ikke i git.
+4. Sørg for, at `api/.env` findes med `JWT_SECRET` (se ovenfor).
+5. Kør `docker compose up --build` i projektets rod. Første gang skal du bruge `--build`, og det skal du igen, hvis koden er ændret. Har du kun ændret `.env`, er `docker compose up` nok.
+6. Scan QR-koden i loggen med Expo Go.
+
+Telefon og computer skal være på samme netværk, og port 3000 og 8081 skal være åbne i firewallen. Emulatorer kan ikke startes fra Docker. Vil du kun køre backend, kan du bruge `docker compose up api mongo`, og så kræves hverken `HOST_IP` eller `EXPO_TOKEN`.
 
 ### 2. Mobilapp
 
