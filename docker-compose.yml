@@ -18,5 +18,22 @@ services:
     depends_on:
       - mongo
 
+  # Expo-udviklingsserveren (Metro). Scan QR-koden i loggen med Expo Go på telefonen.
+  # HOST_IP er computerens IP på det lokale netværk og sættes i .env i projektets rod (se .env.example).
+  mobile:
+    build: ./mobile
+    ports:
+      - "8081:8081"
+    environment:
+      EXPO_PUBLIC_API_URL: http://${HOST_IP:?Sæt HOST_IP i .env i projektets rod}:3000
+      REACT_NATIVE_PACKAGER_HOSTNAME: ${HOST_IP}
+      EXPO_NO_TELEMETRY: "1"
+      # Valgfri. Kun nødvendig, hvis du er logget ind i Expo Go på telefonen (access token fra expo.dev)
+      EXPO_TOKEN: ${EXPO_TOKEN:-}
+    depends_on:
+      - api
+    tty: true
+    stdin_open: true
+
 volumes:
   mongo-data:
