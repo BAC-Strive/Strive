@@ -48,3 +48,6 @@ mobile/android/
 .DS_Store
 Thumbs.db
 
+
+# ---------- Andre ----------
+*.png
