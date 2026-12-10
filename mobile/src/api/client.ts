@@ -30,13 +30,11 @@ type RequestOptions = {
 
 // Fælles funktion til alle kald til backend.
 // Vedhæfter token, sender body som JSON og laver fejlsvar om til en ApiError.
-// <T> angiver typen på svaret, fx request<User>(...).
 export async function request<T>(
   path: string,
   { method = "GET", body, auth = true }: RequestOptions = {},
 ): Promise<T> {
   const headers: Record<string, string> = {};
-  // Fortæller backend, at body er JSON
   if (body !== undefined) headers["Content-Type"] = "application/json";
 
   // Henter den gemte token og sender den med som "Authorization: Bearer <token>"
@@ -59,7 +57,6 @@ export async function request<T>(
   // .catch(() => null) sikrer, at et svar, der ikke er JSON, ikke får appen til at crashe.
   const data = res.status === 204 ? null : await res.json().catch(() => null);
 
-  // res.ok er true for statuskoder 200-299
   if (!res.ok) {
     // Kun når en gemt token blev afvist. Forkert login giver også 401, men sendes uden token.
     if (res.status === 401 && token) {

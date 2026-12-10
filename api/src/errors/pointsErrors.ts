@@ -1,6 +1,5 @@
 import { AppError } from "./appError";
 
-// Brugeren har ikke point nok til at købe et skjold
 export class NotEnoughPointsError extends AppError {
     constructor() {
         super(409, "Du har ikke nok point");

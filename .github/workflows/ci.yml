@@ -21,7 +21,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Trinene springes over, indtil api/ er initialiseret, så CI er grøn fra dag ét
       - uses: actions/setup-node@v4
         if: hashFiles('api/package-lock.json') != ''
         with:

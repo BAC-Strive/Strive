@@ -40,15 +40,12 @@ export async function login({ email, password }: LoginInput) {
 		throw new InvalidCredentialsError();
 	}
 
-	// Login lykkedes: returnér token og brugerens offentlige data (uden passwordHash).
 	return { token: signToken(user._id.toString()), user: toPublicUser(user) };
 }
 
 export async function getCurrentUser(userId: string) {
 	const user = await UserModel.findById(userId);
-	// Tokenen er gyldig, men brugeren findes ikke i databasen (måske slettet).
-	// I så fald sendes 401 Unauthorized-fejl.
+	// Tokenen er gyldig, men brugeren findes ikke i databasen (måske slettet)
 	if (!user) throw new UnauthorizedError();
-	// Hvis brugeren findes, returnér den offentlige version af brugeren (uden passwordHash).
 	return toPublicUser(user);
 }

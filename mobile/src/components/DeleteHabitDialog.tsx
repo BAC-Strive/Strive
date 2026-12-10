@@ -12,7 +12,7 @@ type Props = {
   onConfirm: () => void;
 };
 
-// Bekræftelse før en vane slettes (US9). Oversigten styrer, hvad der sker ved "Slet".
+// Bekræftelse før en vane slettes (US9). Redigeringsskærmen styrer, hvad der sker ved "Slet".
 export default function DeleteHabitDialog({ habit, isDeleting, error, onCancel, onConfirm }: Props) {
   // Husker det sidste navn, så titlen ikke bliver tom, mens dialogen toner ud (habit er så allerede null)
   const [shownName, setShownName] = useState(habit?.name ?? "");
@@ -20,7 +20,7 @@ export default function DeleteHabitDialog({ habit, isDeleting, error, onCancel, 
     setShownName(habit.name);
   }
 
-  // Lukning er slået fra under sletning, så en færdig sletning ikke kan lukke en anden vanes dialog
+  // Lukning er slået fra under sletning, så man ikke forlader dialogen, mens sletningen kører
   function handleClose() {
     if (!isDeleting) onCancel();
   }
