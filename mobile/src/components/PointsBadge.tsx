@@ -2,7 +2,7 @@ import { StyleSheet, Text, View } from "react-native";
 import { COLORS } from "../theme/colors";
 
 type Props = {
-  points: number; // brugerens samlede point
+  points: number;
 };
 
 export default function PointsBadge({ points }: Props) {

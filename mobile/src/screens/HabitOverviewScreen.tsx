@@ -24,7 +24,6 @@ type Props = NativeStackScreenProps<RootStackParamList, "HabitOverview">;
 const DAY_NAMES = ["Søndag", "Mandag", "Tirsdag", "Onsdag", "Torsdag", "Fredag", "Lørdag"];
 const MONTH_NAMES = ["jan.", "feb.", "mar.", "apr.", "maj", "jun.", "jul.", "aug.", "sep.", "okt.", "nov.", "dec."];
 
-// Hilsen efter tidspunktet på dagen
 function greeting(hour: number): string {
   if (hour < 10) return "Godmorgen";
   if (hour < 18) return "Goddag";

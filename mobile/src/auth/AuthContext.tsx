@@ -13,7 +13,7 @@ type AuthContextValue = {
   login: (email: string, password: string) => Promise<void>;
   register: (username: string, email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
-  updateTotalPoints: (totalPoints: number) => void; // opdaterer brugerens point efter gennemfør/fortryd
+  updateTotalPoints: (totalPoints: number) => void; // opdaterer brugerens point efter gennemfør, beskyt og fortryd
   updateProfile: (changes: ProfileChanges) => Promise<void>; // gemmer ændringer i profilen og opdaterer brugeren (US3)
 };
 
@@ -61,7 +61,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
   }
 
-  // Kaldes med totalPoints fra svaret på gennemfør/fortryd, så user.totalPoints er den ene kilde til
+  // Kaldes med totalPoints fra svaret på gennemfør, beskyt og fortryd, så user.totalPoints er den ene kilde til
   // pointene. Den funktionelle opdatering sikrer, at to hurtige svar ikke overskriver andre ændringer.
   function updateTotalPoints(totalPoints: number) {
     setUser((current) => (current ? { ...current, totalPoints } : current));
@@ -73,7 +73,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(await usersApi.updateProfile(changes));
   }
 
-  // AuthContext.Provider gør auth-state tilgængelig for alle skærme, som bruger useAuth()
   return (
     <AuthContext.Provider value={{ user, isLoading, login, register, logout, updateTotalPoints, updateProfile }}>
       {children}
@@ -81,8 +80,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 }
 
-// Bruges af skærme, som vil læse auth-state eller kalde login/logout/register
-// const { user, login } = useAuth();
 export function useAuth(): AuthContextValue {
   const context = useContext(AuthContext);
   if (!context) throw new Error("useAuth skal bruges inden i AuthProvider");

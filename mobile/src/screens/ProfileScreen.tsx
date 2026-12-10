@@ -28,7 +28,6 @@ function validate(username: string, email: string): string | null {
 export default function ProfileScreen() {
   const { user, updateProfile, logout } = useAuth();
 
-  // Felterne starter med brugerens nuværende oplysninger
   const [username, setUsername] = useState(user?.username ?? "");
   const [email, setEmail] = useState(user?.email ?? "");
   const [error, setError] = useState<string | null>(null);

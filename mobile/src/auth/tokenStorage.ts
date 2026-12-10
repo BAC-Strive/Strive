@@ -8,14 +8,12 @@ export async function saveToken(token: string): Promise<void> {
   await SecureStore.setItemAsync(TOKEN_KEY, token);
 }
 
-// Henter tokenen fra SecureStore.
-// Hvis tokenen ikke findes, returneres null.
+// Returnerer null, hvis der ingen token er gemt
 export async function getToken(): Promise<string | null> {
   return SecureStore.getItemAsync(TOKEN_KEY);
 }
 
-// Sletter tokenen fra SecureStore.
-// Bruges ved log ud og når backend afviser tokenen (f.eks. ved udløb eller ugyldighed).
+// Bruges ved log ud og når backend afviser tokenen (fx ved udløb)
 export async function deleteToken(): Promise<void> {
   await SecureStore.deleteItemAsync(TOKEN_KEY);
 }

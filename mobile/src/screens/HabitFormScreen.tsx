@@ -61,7 +61,6 @@ export default function HabitFormScreen({ navigation, route }: Props) {
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  // Tilføjer dagen, hvis den ikke er valgt, ellers fjernes den
   function toggleDay(day: number) {
     setWeekdays((current) =>
       current.includes(day) ? current.filter((d) => d !== day) : [...current, day],
