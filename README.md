@@ -9,22 +9,48 @@ Projektet består af to dele:
 | `api/` | Backend: Node.js, Express 5, TypeScript og MongoDB (Mongoose) |
 | `mobile/` | App: React Native med Expo og React Navigation |
 
-## Funktioner (MVP)
+## Funktioner
 
-- Opret bruger og log ind (JWT, token gemmes sikkert på telefonen)
-- Opret en vane med navn, ugedage og sværhedsgrad (let, middel, svær)
-- Vaneoversigt med streak og dagens status
-- Gennemfør en vane og optjen point efter sværhedsgrad (10, 20 og 30)
-- Fortryd en gennemførsel, så pointene trækkes tilbage
-- Slet en vane og alle dens registreringer (langt tryk på kortet)
+- Opret bruger, log ind og log ud (JWT, token gemmes sikkert på telefonen)
+- Opret, rediger og slet vaner med navn, ugedage og sværhedsgrad (let, middel, svær)
+- Vaneoversigt med streak, dagens status og samlede point
+- Gennemfør en vane og optjen point efter sværhedsgrad (10, 20 og 30), og fortryd samme dag
+- Køb et skjold for point, så streaken ikke brydes (videreudvikling)
+- Rediger brugernavn og email på profilskærmen (videreudvikling)
 
 ## Krav
 
-- Node.js 20 eller nyere
-- Docker (til MongoDB), eller en MongoDB der kører lokalt
-- Expo Go på telefonen, eller en emulator
+- Docker Desktop
+- Expo Go på en telefon på samme wifi som computeren
+- Node.js 20 eller nyere (kun ved manuel opsætning og for at køre testene)
 
-## Kom i gang
+## Hurtig start (Docker)
+
+Med én kommando startes MongoDB, API'et og Expo-serveren til mobilappen.
+
+1. Start Docker Desktop.
+2. Kopiér `api/.env.example` til `api/.env`, og udfyld `JWT_SECRET` med en lang, tilfældig tekst. Har du Node installeret, kan du generere en nøgle med:
+
+   ```bash
+   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+   ```
+
+3. Kopiér `.env.example` til `.env` i projektets rod, og sæt `HOST_IP` til computerens IP på samme wifi som telefonen (Windows: `ipconfig` og *IPv4 Address*, macOS: `ipconfig getifaddr en0`).
+4. Er du logget ind i Expo Go på telefonen, skal Expo CLI i containeren være logget ind som samme bruger. Læg en access token fra expo.dev (*Account settings, Access tokens*) i `.env` som `EXPO_TOKEN`. Er du ikke logget ind i Expo Go, kan den stå tom. Tokenen må ikke i git.
+5. Kør i projektets rod:
+
+   ```bash
+   docker compose up --build
+   ```
+
+   Første gang skal du bruge `--build`, og det skal du igen, hvis koden er ændret. Har du kun ændret `.env`, er `docker compose up` nok.
+6. Scan QR-koden i loggen med Expo Go.
+
+Telefon og computer skal være på samme netværk, og port 3000 og 8081 skal være åbne i firewallen. Emulatorer kan ikke startes fra Docker. Vil du kun køre backend, kan du bruge `docker compose up api mongo`, og så kræves hverken `HOST_IP` eller `EXPO_TOKEN`.
+
+Tjek, at serveren kører: `http://localhost:3000/health` skal svare `{ "status": "ok" }`.
+
+## Manuel opsætning (uden Docker)
 
 ### 1. Backend
 
@@ -34,11 +60,7 @@ npm install
 cp .env.example .env
 ```
 
-Åbn `api/.env` og udfyld `JWT_SECRET`. Generér en tilfældig nøgle med:
-
-```bash
-node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-```
+Åbn `api/.env` og udfyld `JWT_SECRET` (se ovenfor).
 
 | Variabel | Beskrivelse | Standard |
 |---|---|---|
@@ -58,19 +80,6 @@ docker compose up -d mongo
 # fra api/
 npm run dev
 ```
-
-Tjek, at serveren kører: `http://localhost:3000/health` skal svare `{ "status": "ok" }`.
-
-**Alt i Docker (backend og mobilapp):** med én kommando startes MongoDB, API'et og Expo-serveren til mobilappen.
-
-1. Start Docker Desktop.
-2. Kopiér `.env.example` til `.env` i projektets rod, og sæt `HOST_IP` til computerens IP på samme wifi som telefonen (Windows: `ipconfig` og *IPv4 Address*).
-3. Er du logget ind i Expo Go på telefonen, skal Expo CLI i containeren være logget ind som samme bruger. Læg en access token fra expo.dev (*Account settings, Access tokens*) i `.env` som `EXPO_TOKEN`. Er du ikke logget ind i Expo Go, kan den stå tom. Tokenen må ikke i git.
-4. Sørg for, at `api/.env` findes med `JWT_SECRET` (se ovenfor).
-5. Kør `docker compose up --build` i projektets rod. Første gang skal du bruge `--build`, og det skal du igen, hvis koden er ændret. Har du kun ændret `.env`, er `docker compose up` nok.
-6. Scan QR-koden i loggen med Expo Go.
-
-Telefon og computer skal være på samme netværk, og port 3000 og 8081 skal være åbne i firewallen. Emulatorer kan ikke startes fra Docker. Vil du kun køre backend, kan du bruge `docker compose up api mongo`, og så kræves hverken `HOST_IP` eller `EXPO_TOKEN`.
 
 ### 2. Mobilapp
 
@@ -119,8 +128,10 @@ Alle routes undtagen `/health` og `/auth/register` og `/auth/login` kræver head
 | `POST /auth/register` | Opretter bruger og logger ind | 201 `{ token, user }` |
 | `POST /auth/login` | Logger ind med email og adgangskode | 200 `{ token, user }` |
 | `GET /auth/me` | Henter den indloggede bruger | 200 `{ user }` |
+| `PATCH /users/me` | Retter brugernavn og/eller email | 200 `{ user }` |
 | `GET /habits` | Brugerens vaner, nyeste først, med `streak`, `completedToday`, `protectedToday`, `scheduledToday` og `protection { available, cost, reason }` | 200 |
 | `POST /habits` | Opretter en vane (`name`, `weekdays`, `difficulty`) | 201 |
+| `PATCH /habits/:id` | Retter navn, ugedage og/eller sværhedsgrad | 200 |
 | `DELETE /habits/:id` | Sletter en vane og dens gennemførsler | 204 |
 | `POST /habits/:id/complete` | Gennemfører vanen i dag. Er dagen beskyttet med et skjold, bliver skjoldet til en gennemførsel, og prisen refunderes | 201 `{ pointsAwarded, pointsRefunded, streak, totalPoints }` |
 | `DELETE /habits/:id/complete` | Fortryder dagens gennemførsel. Fejler, hvis pointene er brugt | 200 `{ pointsRemoved, streak, totalPoints }` |
@@ -129,7 +140,7 @@ Alle routes undtagen `/health` og `/auth/register` og `/auth/login` kræver head
 
 Fejl: `400` ved ugyldigt input eller hvis vanen ikke skal gennemføres (eller beskyttes) i dag, `404` hvis vanen ikke findes, `409` hvis vanen allerede er gennemført i dag, eller hvis emailen allerede er i brug.
 
-For skjold og fortryd giver `409` også: vanen er allerede beskyttet eller ikke beskyttet i dag, der er ingen streak at beskytte, brugeren har ikke point nok, eller brugeren ikke har point nok til at fortryde en gennemførsel (pointene er brugt).
+For skjold og fortryd giver `409` også: vanen er allerede beskyttet eller ikke beskyttet i dag, der er ingen streak at beskytte, brugeren har ikke point nok, eller brugeren har ikke point nok til at fortryde en gennemførsel (pointene er brugt).
 
 **Skjold (streak-beskyttelse):** et skjold gælder kun for i dag og kun på en dag, vanen er planlagt til. Det tæller ikke med i streaken, men bryder den heller ikke. Man kan ikke beskytte en vane uden streak eller en dag, der allerede er gennemført eller beskyttet. Gennemfører man dagen alligevel, refunderes skjoldet. Point kan ikke komme under 0.
 
@@ -146,10 +157,11 @@ For skjold og fortryd giver `409` også: vanen er allerede beskyttet eller ikke 
 ## Arbejdsgang
 
 - `main` er den stabile gren. `develop` er den, vi arbejder ud fra.
-- Lav en gren pr. opgave, navngivet efter Jira-nummeret, fx `BAC-113-opdater-readme`, og åbn en pull request mod `develop`.
+- Lav en gren pr. opgave, navngivet efter Jira-nummeret, eksempelvis `BAC-113-opdater-readme`, og åbn en pull request mod `develop`.
 - CI (GitHub Actions) kører typecheck og tests for `api` og `mobile`. Checket `ci-ok` skal være grønt før merge.
 
 ## Kendte begrænsninger
 
 - Mobilappen har endnu ingen automatiske tests eller lint.
 - Der er ingen pull-to-refresh. Vaneoversigten hentes igen, når skærmen får fokus.
+- Den øvrige tekniske gæld er beskrevet i rapportens afsnit 8.6.
